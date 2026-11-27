@@ -1,0 +1,12 @@
+version=4
+# NOTIFICATION, and fetching too, but NOT verification - see
+# debian/orig-source.sh. uscan can see the tags and download the tarball, but
+# uv publishes a per-artifact .sha256 and a binary-mode combined sha256.sum,
+# neither of which is a shape uscan's checksum support handles. Use
+# "uscan --report" to learn there is a new version.
+#
+# uv releases often - several times a month - so expect this to have something
+# to say most times it is run.
+opts="filenamemangle=s%.*/(\d[\d.]*)/uv-x86_64-unknown-linux-musl\.tar\.gz%uv-$1.tar.gz%" \
+  https://github.com/astral-sh/uv/releases \
+  (?:.*?/)?(\d[\d.]+)/uv-x86_64-unknown-linux-musl\.tar\.gz debian uupdate

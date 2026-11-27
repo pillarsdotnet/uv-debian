@@ -1,0 +1,13 @@
+# Upstream payload, fetched and verified by debian/orig-source.sh rather than
+# committed.
+/uv
+/uvx
+
+# debhelper build products
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/files
+/debian/staged/
+/debian/uv/
+/debian/*.substvars
+/debian/*.debhelper.log

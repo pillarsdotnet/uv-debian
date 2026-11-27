@@ -1,0 +1,10 @@
+uv (0.13.10-1) unstable; urgency=medium
+
+  * Independent packaging of the upstream musl release binaries, uv and uvx.
+  * Verify the tarball against upstream's published sha256 when fetching it,
+    and both extracted binaries again at build time.
+  * Ship bash, zsh and fish completions for both commands.
+  * Ship manual pages generated from the binaries; the uv page documents all
+    22 subcommands rather than only the dispatcher's own options.
+
+ -- Robert August Vincent II <pillarsdotnet@gmail.com>  Thu, 26 Nov 2026 20:30:00 -0500

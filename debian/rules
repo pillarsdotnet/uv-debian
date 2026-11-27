@@ -1,0 +1,110 @@
+#!/usr/bin/make -f
+#
+# A binary repack. uv is Rust, and building from source would mean vendoring a
+# very large crate graph; upstream publishes statically linked musl binaries,
+# so this packages those.
+#
+# TWO BINARIES: uv (44.8 MB) and uvx (420 KB), the latter a shim equivalent to
+# "uv tool run". Upstream ships both in the one tarball and both are wanted.
+#
+# TWO CHECKSUM FILES, as in the ruff package and for the same reason:
+#
+#   debian/upstream/checksums      upstream's own published sum, covering the
+#                                  TARBALL. Authoritative, and checked by
+#                                  debian/orig-source.sh, because dpkg-source
+#                                  unpacks the orig before this file runs so
+#                                  the build never sees the tarball.
+#
+#   debian/upstream/binary-sha256  sums of the two binaries inside, recorded
+#                                  here. Weaker alone, but it gives the build
+#                                  something to verify, and the .dsc's record
+#                                  of the orig tarball ties the chain back to
+#                                  upstream's published sum.
+#
+# NOTHING IS DOWNLOADED AT BUILD TIME. See debian/orig-source.sh.
+
+include /usr/share/dpkg/architecture.mk
+include /usr/share/dpkg/pkg-info.mk
+
+%:
+	dh $@
+
+override_dh_auto_configure:
+
+override_dh_auto_build:
+	sha256sum --check --strict debian/upstream/binary-sha256
+	mkdir -p debian/staged
+	install -m 0755 uv debian/staged/uv
+	install -m 0755 uvx debian/staged/uvx
+	# BOTH commands have their own completions - uvx is not merely an alias
+	# and generates its own - so both are shipped.
+	for shell in bash zsh fish; do \
+	    ./debian/staged/uv generate-shell-completion $$shell \
+	        > debian/staged/uv.$$shell; \
+	    ./debian/staged/uvx --generate-shell-completion $$shell \
+	        > debian/staged/uvx.$$shell; \
+	done
+	# Manual pages for both. The generator is shared with the ruff and
+	# jujutsu packages in this estate; see the notes in it for why
+	# help2man alone is not enough for a subcommand dispatcher, and for
+	# what the pages deliberately do not cover.
+	./debian/make-manpage.sh ./debian/staged/uv \
+	    "$(DEB_VERSION_UPSTREAM)" debian/staged/uv.1 \
+	    "Python package and project manager"
+	./debian/make-manpage.sh ./debian/staged/uvx \
+	    "$(DEB_VERSION_UPSTREAM)" debian/staged/uvx.1 \
+	    "run a command provided by a Python package"
+
+override_dh_auto_install:
+	install -D -m 0755 debian/staged/uv debian/uv/usr/bin/uv
+	install -D -m 0755 debian/staged/uvx debian/uv/usr/bin/uvx
+	install -D -m 0644 debian/staged/uv.1 debian/uv/usr/share/man/man1/uv.1
+	install -D -m 0644 debian/staged/uvx.1 \
+	    debian/uv/usr/share/man/man1/uvx.1
+	install -D -m 0644 debian/staged/uv.bash \
+	    debian/uv/usr/share/bash-completion/completions/uv
+	install -D -m 0644 debian/staged/uvx.bash \
+	    debian/uv/usr/share/bash-completion/completions/uvx
+	install -D -m 0644 debian/staged/uv.zsh \
+	    debian/uv/usr/share/zsh/vendor-completions/_uv
+	install -D -m 0644 debian/staged/uvx.zsh \
+	    debian/uv/usr/share/zsh/vendor-completions/_uvx
+	install -D -m 0644 debian/staged/uv.fish \
+	    debian/uv/usr/share/fish/vendor_completions.d/uv.fish
+	install -D -m 0644 debian/staged/uvx.fish \
+	    debian/uv/usr/share/fish/vendor_completions.d/uvx.fish
+
+override_dh_auto_test:
+	# A checksum says the bytes are right; this says they work.
+	./debian/staged/uv --version
+	./debian/staged/uvx --version
+	# And that uv can do its actual job. Creating a virtual environment
+	# exercises the interpreter discovery and the filesystem layer rather
+	# than only the argument parser.
+	#
+	# --offline AND an isolated cache on purpose: a package build must not
+	# depend on the network or touch the builder's real uv cache. Without
+	# the isolation this would be a build that behaves differently on a
+	# machine that has used uv before, which is the same hygiene problem
+	# the ruff package hit with ambient configuration.
+	rm -rf debian/staged/selftest
+	mkdir -p debian/staged/selftest
+	cd debian/staged/selftest \
+	    && UV_CACHE_DIR=$(CURDIR)/debian/staged/uv-cache \
+	       UV_NO_CONFIG=1 \
+	       ../uv venv --offline --python-preference only-system .venv \
+	           >/dev/null 2>&1 \
+	    && test -x .venv/bin/python \
+	    || { echo "uv could not create a virtual environment" >&2; exit 1; }
+	rm -rf debian/staged/selftest debian/staged/uv-cache
+
+override_dh_auto_clean:
+	rm -rf debian/staged
+
+# Statically linked: nothing dynamic to scan, and leaving this on would leave
+# ${shlibs:Depends} unresolved and emit an empty Depends field.
+override_dh_shlibdeps:
+
+# Upstream ships both binaries stripped already - measured, "file" reports
+# "stripped" for each - so this would do nothing but produce an empty dbgsym.
+override_dh_strip:

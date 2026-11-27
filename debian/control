@@ -1,0 +1,48 @@
+Source: uv
+Section: python
+Priority: optional
+Maintainer: Robert August Vincent II <pillarsdotnet@gmail.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ help2man,
+Standards-Version: 4.7.0
+Homepage: https://github.com/astral-sh/uv
+Rules-Requires-Root: no
+Vcs-Git: ssh://forgejo@forgejo.bobbalisa.org:65432/pillarsdotnet/uv-debian.git
+Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian
+
+Package: uv
+Architecture: amd64
+Multi-Arch: foreign
+# ${misc:Depends} alone. Both binaries are statically linked, so there are no
+# library dependencies to declare, and naming one to fill the field would be
+# false. dpkg omits the field when the substitution is empty, which is correct
+# and is NOT the same as emitting an empty "Depends:" - that crashes
+# apt-xapian-index's relations plugin and aborts the index rebuild for the
+# whole system (Debian #1155492, Launchpad #2177236).
+Depends:
+ ${misc:Depends},
+# NOT a dependency on python3. uv downloads and manages its own interpreters,
+# and "uv python install" is one of the reasons to use it, so requiring the
+# distribution's Python would misstate what this needs.
+Description: Python package and project manager
+ uv installs Python packages, resolves and locks dependencies, manages virtual
+ environments and project workspaces, installs Python interpreters, and runs
+ command-line tools from packages without installing them permanently. It
+ replaces pip, pip-tools, pipx, virtualenv, poetry and pyenv for most of what
+ they are used for, and is fast enough that the difference is qualitative
+ rather than a benchmark figure.
+ .
+ It is written in Rust and ships as a static binary, so it does not depend on
+ a Python installation to run - and can therefore install the interpreter it
+ then manages packages for.
+ .
+ This package also provides uvx, the shim for running a tool from a package
+ without installing it, equivalent to "uv tool run".
+ .
+ It repackages the upstream release binaries, which are built against musl and
+ statically linked, verified at build time against the checksum upstream
+ publishes beside them. Unlike a bare binary drop it also ships bash, zsh and
+ fish completions for both commands and manual pages generated from the
+ binaries - the uv page documents all 22 subcommands, not just the
+ dispatcher's own options.
