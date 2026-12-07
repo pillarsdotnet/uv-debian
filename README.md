@@ -65,3 +65,12 @@ dpkg-buildpackage -us -uc -b
 
 `uscan --report` notices new versions. **`uv` releases several times a month**, so
 this will need attention more often than most — the same caveat as `ruff`.
+
+## One waived finding
+
+`.trivyignore` waives one finding in the scan that gates publishing: the
+`rsa` crate's timing side channel, CVE-2023-49092, reached only through the
+`reqsign` crates that `uv` uses to authenticate to cloud-storage indexes. The
+fix is in `rsa` 0.10.0, which those crates have not moved to, so it cannot be
+taken here without patching them. The waiver expires on 2027-03-07, when
+the scan reports the finding again unless it is renewed on purpose.

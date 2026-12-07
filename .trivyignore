@@ -1,0 +1,10 @@
+# Findings waived for what this repository publishes. Every entry names the
+# finding, why it cannot be fixed here yet, and an expiry date after which
+# trivy reports it again, so a waiver has to be renewed on purpose.
+
+# rsa 0.9.10, Marvin timing side channel (GHSA-c38w-74pg-36hr). Fixed in rsa
+# 0.10.0, stable since 2026-11-08, but uv reaches rsa only through the reqsign
+# crates (its S3, Google Cloud Storage and Azure index authentication), and
+# moving those to 0.10 is an API change upstream, not a lockfile bump. uv's
+# main branch still locks 0.9.10 on 2026-12-07. Revisit when it moves.
+CVE-2023-49092 exp:2027-03-07
