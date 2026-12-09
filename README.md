@@ -7,14 +7,16 @@ Python package and project manager.
 It was in this estate's sources with a comment saying it was there for the
 `uv` from `astral`; it isn't any more.
 
-Ships both binaries upstream publishes — `uv` (44.8 MB) and `uvx` (420 KB, the
-shim equivalent to `uv tool run`) — and adds:
+Ships both commands — `uv` and `uvx`, the shim equivalent to `uv tool run` —
+**built from upstream's source at a pinned commit** with a packaged Rust
+toolchain, and adds:
 
-- **upstream's published sha256 verified**, at fetch time and again at build;
+- a build through **`cargo auditable`** for both, which writes the crate list
+  into each binary so the vulnerability scan has something to read — see below,
+  this is why it stopped repacking upstream's binaries;
 - **manual pages for both**, generated from the binaries; the `uv` page
   documents all 22 subcommands, not just the dispatcher's options;
-- **completions for both** — `uvx` is not an alias and generates its own;
-- **no library dependencies**, correctly, because there are none.
+- **completions for both** — `uvx` is not an alias and generates its own.
 
 No patches; upstream needs none for this purpose.
 
@@ -25,24 +27,59 @@ the reasons to use it — and the binary is static, so it runs before any Python
 exists. A dependency on the distribution's Python would misstate what this
 needs.
 
-## A checksum trap worth knowing
+## Why it builds from source
 
-Upstream publishes **both** a per-artifact `<asset>.sha256` and a combined
-`sha256.sum`, and the combined one writes entries in **binary mode**:
+A prebuilt Rust binary records nothing about what went into it. Unlike Go,
+Rust embeds no module list, so `trivy rootfs` over upstream's published
+binaries reports `0 language-specific files` and the zero-findings rule passes
+without having read anything at all.
 
-```text
-5597…fd2 *uv-x86_64-unknown-linux-musl.tar.gz
-```
+Measured on the sibling `viu` package on 2026-12-09: the same source built
+plain scans as nothing, and built through `cargo auditable` scans as a
+`rustbinary` target with its full crate set. `debian/rules` fails the build if
+the `.dep-v0` section is missing from **either** binary — `uvx` is small and
+easy to overlook, and a shim the scan cannot read, sitting beside a `uv` it
+can, would be a hole in exactly the place nobody looks.
 
-An asterisk, not a second space. So a `grep " <name>$"` matches nothing and
-`sha256sum` then reports _"no properly formatted checksum lines found"_ — which
-reads like a corrupt sums file rather than a bad pattern. `orig-source.sh` uses
-the per-artifact file, which has no such ambiguity.
+The compiler is an `apt` package from Ubuntu's own Rust backport staging PPA,
+which `roles/sources` references on the fleet as well. It has to come from
+somewhere other than the series: `uv` declares `rust-version` 1.98, which
+`cargo` enforces, and neither `resolute` nor `stonking` carries newer than
+1.97.
 
-This is the third distinct checksum shape across this estate's packaging:
-the `zellij` sum covers the _binary inside_ the archive, the `ruff` and `uv` sums
-cover the _archive_, and `viu` and `jujutsu` publish none at all. Check which one an upstream
-means; don't assume.
+Taking it from a repository the estate already trusts is what replaced the
+toolchain tarball this used to fetch from `static.rust-lang.org` and check
+against a sum committed here — a second, private supply chain for the one
+component that compiles everything else. Which compiler is used is now
+declared in `debian/control` alone, and `debian/rules` and
+`debian/orig-source.sh` both read it back from there.
+
+The costs are real. This is among the largest crate graphs here, so the build
+is long; and it ships binaries built against the series' `glibc` rather than
+upstream's static `musl` ones, so the package now declares library
+dependencies where it correctly declared none. That does not affect running
+`uv` before any Python exists, which is the point of `uv python install`.
+
+## How the source is pinned
+
+`debian/upstream/source-commit` holds the commit that upstream's release tag
+names, and `debian/orig-source.sh` clones that tag and refuses to go on unless
+`HEAD` matches, so a moved tag fails the build rather than being packaged.
+
+This replaced a pair of checksum files, and with them a trap worth recording
+even though nothing reads those sums now. Upstream publishes **both** a
+per-artifact `<asset>.sha256` and a combined `sha256.sum`, and the combined one
+writes entries in **binary mode** — `5597…fd2 *uv-…tar.gz`, an asterisk rather
+than a second space. A `grep " <name>$"` matches nothing and `sha256sum` then
+reports _"no properly formatted checksum lines found"_, which reads like a
+corrupt sums file rather than a bad pattern.
+
+Those sums covered the **binary release** in any case, so they could say
+nothing about source, and upstream publishes no sum for source. A commit id is
+upstream's own name for the tree. The crates need no sums recorded:
+`Cargo.lock` carries one per crate, `cargo vendor --locked` refuses anything
+the lock does not name, and `cargo` re-checks each vendored crate's
+`.cargo-checksum.json` on every build.
 
 ## The self-test runs `uv`, not just `uv --version`
 
@@ -56,8 +93,7 @@ broken binary, not merely to pass when handed a good one.
 ## Building
 
 ```sh
-./debian/orig-source.sh 0.13.10   # fetch + verify, write ../uv_0.13.10.orig.tar.gz
-sha256sum uv uvx > debian/upstream/binary-sha256   # after unpacking
+./debian/orig-source.sh 0.13.13   # clone + verify + vendor
 dpkg-buildpackage -us -uc -b
 ```
 

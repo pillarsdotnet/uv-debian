@@ -1,9 +1,7 @@
-# Statically linked against musl ON PURPOSE: it is what upstream publishes, and
-# it is why this package declares no library dependencies. It is also what
-# lets uv run before any Python exists, which is the point of "uv python
-# install".
-uv: statically-linked-binary [usr/bin/uv]
-uv: statically-linked-binary [usr/bin/uvx]
+# The statically-linked-binary overrides are gone: these are built from source
+# against glibc now, not repacks of upstream's musl binaries. That still lets
+# uv run before any Python exists, which is the point of "uv python install" -
+# glibc is on every system this targets.
 
 # Not going to Debian, so there is no ITP bug for a first upload to close.
 uv: initial-upload-closes-no-bugs

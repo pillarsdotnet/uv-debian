@@ -1,41 +1,118 @@
 #!/usr/bin/make -f
 #
-# A binary repack. uv is Rust, and building from source would mean vendoring a
-# very large crate graph; upstream publishes statically linked musl binaries,
-# so this packages those.
+# A SOURCE BUILD, not a repack, and the scan is the whole reason. A prebuilt
+# Rust binary records nothing about what went into it - Rust embeds no module
+# list the way Go does - so `trivy rootfs` over upstream's published binaries
+# reads nothing and reports zero findings whatever is in them. Building here
+# with "cargo auditable" writes the crate list into a .dep-v0 section, which
+# trivy reads as a "rustbinary" target.
 #
-# TWO BINARIES: uv (44.8 MB) and uvx (420 KB), the latter a shim equivalent to
-# "uv tool run". Upstream ships both in the one tarball and both are wanted.
+# TWO BINARIES: uv and uvx, the latter a shim equivalent to "uv tool run".
+# Both are workspace members, both are wanted, and BOTH are checked for the
+# audit section below - a shim that scans as nothing would be exactly the hole
+# this change exists to close.
 #
-# TWO CHECKSUM FILES, as in the ruff package and for the same reason:
+# NOTHING IS DOWNLOADED AT BUILD TIME. debian/orig-source.sh clones the source
+# at a pinned commit and fetches the crates beforehand, writing them as the
+# orig tarball and one component, which dpkg-source unpacks here as vendor/.
+# The build runs with CARGO_NET_OFFLINE set, so a missing crate fails instead
+# of being fetched.
 #
-#   debian/upstream/checksums      upstream's own published sum, covering the
-#                                  TARBALL. Authoritative, and checked by
-#                                  debian/orig-source.sh, because dpkg-source
-#                                  unpacks the orig before this file runs so
-#                                  the build never sees the tarball.
-#
-#   debian/upstream/binary-sha256  sums of the two binaries inside, recorded
-#                                  here. Weaker alone, but it gives the build
-#                                  something to verify, and the .dsc's record
-#                                  of the orig tarball ties the chain back to
-#                                  upstream's published sum.
-#
-# NOTHING IS DOWNLOADED AT BUILD TIME. See debian/orig-source.sh.
+# THE COMPILER IS AN APT PACKAGE, from Ubuntu's own Rust backport staging PPA,
+# which roles/sources references on the fleet as well; .forgejo/build-check
+# configures that repository inside the build container when debian/control
+# asks for it. It is deliberately not the series' own rustc, which is 1.97 at
+# best in both releases and too old for the siblings here, and it is no longer
+# a tarball from static.rust-lang.org checked against a sum of our own
+# invention - that was a second, private supply chain for the one component
+# that compiles everything else.
 
 include /usr/share/dpkg/architecture.mk
 include /usr/share/dpkg/pkg-info.mk
 
+export CARGO_NET_OFFLINE = true
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+# WHICH RUST, read from debian/control rather than written here, so the
+# compiler is named in one place only: apt installs what Build-Depends asks
+# for, and this uses what apt installed. Ubuntu's versioned rust packages
+# install outside PATH, under /usr/lib/rust-<x.y>/bin, so the directory has to
+# be named rather than found. ":=" because this shells out - a recursive
+# variable would re-run grep at every reference.
+RUST_MM := $(shell grep -oE '\brustc-1\.[0-9]+' debian/control | head -1 | sed 's/^rustc-//')
+RUST_BIN = /usr/lib/rust-$(RUST_MM)/bin
+CARGO = $(RUST_BIN)/cargo
+
 %:
 	dh $@
 
+# dh_update_autotools_config REWRITES config.guess AND config.sub with the
+# distro's copies, and some crates vendor an autotools tree. tikv-jemalloc-sys
+# carries jemalloc, whose build-aux/config.guess is listed in that crate's
+# .cargo-checksum.json, so the rewrite breaks the build before a line is
+# compiled. Measured 2026-12-09:
+#
+#   error: the listed checksum of vendor/tikv-jemalloc-sys/jemalloc/
+#   build-aux/config.guess has changed
+#
+# which is the same trap as dh_clean and Cargo.toml.orig below -- a debhelper
+# step helpfully editing files that have to stay byte-exact for cargo to
+# accept them. Nothing here is built by autotools as far as dh is concerned:
+# jemalloc is driven by its crate's own build.rs. So both steps are skipped
+# rather than worked around, and they are skipped in every Rust package here
+# whether or not it vendors such a crate today, since which crates do is not
+# this packaging's decision to track.
+override_dh_update_autotools_config:
+
+override_dh_autoreconf:
+
 override_dh_auto_configure:
+	# Point cargo at the vendored crates. Written here rather than carried in
+	# the source package because the path is this build directory's.
+	mkdir -p .cargo
+	printf '%s\n' \
+	    '[source.crates-io]' \
+	    'replace-with = "vendored-sources"' \
+	    '' \
+	    '[source.vendored-sources]' \
+	    'directory = "vendor"' \
+	    > .cargo/config.toml
+	# Prove the toolchain and the audit wrapper are the ones intended, in the
+	# log, before a long compile rather than after it. The wrapper's version
+	# comes from dpkg rather than from running it: "cargo-auditable" refuses
+	# to be invoked directly ("should be invoked through Cargo") and exits
+	# non-zero, so asking it here fails the build.
+	# A readable failure if Build-Depends and the installed toolchain ever
+	# disagree: without this the next line dies with a bare "No such file or
+	# directory" and no hint that the version is what is wrong.
+	test -n '$(RUST_MM)' || { echo "debian/control names no rustc-<x.y>" >&2; exit 1; }
+	test -x $(CARGO) || { echo "rustc-$(RUST_MM) is not installed: no $(CARGO)" >&2; exit 1; }
+	$(RUST_BIN)/rustc --version
+	$(CARGO) --version
+	dpkg-query -W -f='cargo-auditable $${Version}\n' cargo-auditable
 
 override_dh_auto_build:
-	sha256sum --check --strict debian/upstream/binary-sha256
+	# --locked: refuse to build if Cargo.lock would have to change, which
+	# offline it could not anyway - this turns a silent resolution difference
+	# into a failure.
+	#
+	# Only the two bins this package installs, so the workspace's other
+	# members are not compiled for nothing. This is the largest crate graph
+	# here and the build is long enough already.
+	PATH="$(RUST_BIN):$$PATH" cargo auditable build --release --locked --offline \
+	    --bin uv --bin uvx
+	# A build that produced no audit section would scan as nothing and pass,
+	# which is the failure this package exists to stop. Checked for BOTH
+	# binaries: uvx is small and easy to overlook, and a shim the scan cannot
+	# read beside a uv it can would be a hole where nobody looks.
+	for b in uv uvx; do \
+	    readelf -S "target/release/$$b" | grep -q '\.dep-v0' \
+	        || { echo "no .dep-v0 section in $$b: the audit data is missing," >&2; \
+	             echo "so the vulnerability scan downstream would read nothing" >&2; \
+	             exit 1; }; \
+	done
 	mkdir -p debian/staged
-	install -m 0755 uv debian/staged/uv
-	install -m 0755 uvx debian/staged/uvx
+	install -m 0755 target/release/uv debian/staged/uv
+	install -m 0755 target/release/uvx debian/staged/uvx
 	# BOTH commands have their own completions - uvx is not merely an alias
 	# and generates its own - so both are shipped.
 	for shell in bash zsh fish; do \
@@ -99,12 +176,33 @@ override_dh_auto_test:
 	rm -rf debian/staged/selftest debian/staged/uv-cache
 
 override_dh_auto_clean:
-	rm -rf debian/staged
+	rm -rf debian/staged debian/cargo-home target .cargo
 
-# Statically linked: nothing dynamic to scan, and leaving this on would leave
-# ${shlibs:Depends} unresolved and emit an empty Depends field.
-override_dh_shlibdeps:
+# dh_shlibdeps IS ENABLED NOW, where it was disabled for the repack. This is
+# built from source against the series' glibc, so there are real library
+# dependencies to find and ${shlibs:Depends} resolves.
 
-# Upstream ships both binaries stripped already - measured, "file" reports
-# "stripped" for each - so this would do nothing but produce an empty dbgsym.
+# dh_strip IS ENABLED, since the binaries are no longer upstream's
+# already-stripped musl ones, but WITHOUT an automatic debug package, which
+# was the right call before and still is: cargo's release profile carries no
+# debug info, so the .ddeb would hold nothing and lintian reports
+# "debug-file-with-no-debug-symbols" on it. Stripping does NOT remove the
+# .dep-v0 section, which is not a debug section, so the scan still reads the
+# crate list afterwards. Measured on the sibling viu package, 2026-12-09:
+# 4,720,904 bytes unstripped and 3,660,344 stripped, section present in both.
 override_dh_strip:
+	dh_strip --no-automatic-dbgsym
+
+# dh_clean DELETES EVERY FILE WHOSE NAME CONTAINS ".orig", treating them as
+# patch backups, and "cargo vendor" writes a Cargo.toml.orig into every
+# vendored crate and lists it in that crate's .cargo-checksum.json. Letting
+# that happen breaks the build with
+#
+#   error: failed to calculate checksum of: vendor/clap/Cargo.toml.orig
+#
+# which is not hypothetical: dpkg-buildpackage runs the clean target before
+# the build, so it bit the viu package on its first gated run. -X excludes by
+# substring, so this keeps the vendored files and still cleans everything
+# else.
+override_dh_clean:
+	dh_clean -XCargo.toml.orig

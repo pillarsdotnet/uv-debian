@@ -5,6 +5,25 @@ Maintainer: Robert August Vincent II <pillarsdotnet@gmail.com>
 Build-Depends:
  debhelper-compat (= 13),
  help2man,
+# For debian/orig-source.sh, which runs before the build: git to clone the
+# source at the pinned commit, ca-certificates for the TLS it does that over.
+ ca-certificates,
+ git,
+# THE COMPILER, and THIS IS THE ONE PLACE IT IS CHOSEN. It comes from
+# Ubuntu's own Rust backport staging PPA, not from the series, whose newest
+# rustc is 1.97 - too old for the siblings here, which declare rust-version
+# 1.98 and are held to it by cargo. .forgejo/build-check configures that
+# repository inside the build container keyed off this very package name, and
+# debian/rules and debian/orig-source.sh both read the version back out of
+# this line, so following a later rustc is a one-line change here. The
+# versioned package name is itself the version pin: the PPA carrying 1.99
+# changes nothing until this says so.
+ rustc-1.98,
+ cargo-1.98,
+# The audit wrapper, which drives that cargo and writes the crate list
+# into the binaries. Without it the vulnerability scan reads nothing at all.
+ cargo-auditable,
+ pkg-config,
 Standards-Version: 4.7.0
 Homepage: https://github.com/astral-sh/uv
 Rules-Requires-Root: no
@@ -14,14 +33,19 @@ Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian
 Package: uv
 Architecture: amd64
 Multi-Arch: foreign
-# ${misc:Depends} alone. Both binaries are statically linked, so there are no
-# library dependencies to declare, and naming one to fill the field would be
-# false. dpkg omits the field when the substitution is empty, which is correct
-# and is NOT the same as emitting an empty "Depends:" - that crashes
-# apt-xapian-index's relations plugin and aborts the index rebuild for the
-# whole system (Debian #1155492, Launchpad #2177236).
+# ${shlibs:Depends} IS CORRECT NOW, where it would have been wrong before.
+# These were repacks of upstream's statically linked musl binaries, which had
+# no library dependencies to declare; they are now built from source against
+# the series' glibc and do. dh_shlibdeps fills it in, so the field is never
+# empty - an empty "Depends:" crashes apt-xapian-index's relations plugin and
+# aborts the index rebuild for the whole system (Debian #1155492, Launchpad
+# #2177236).
+#
+# This does not affect uv's ability to run before any Python exists, which is
+# the point of "uv python install": glibc is on every system this targets.
 Depends:
  ${misc:Depends},
+ ${shlibs:Depends},
 # NOT a dependency on python3. uv downloads and manages its own interpreters,
 # and "uv python install" is one of the reasons to use it, so requiring the
 # distribution's Python would misstate what this needs.
@@ -40,9 +64,11 @@ Description: Python package and project manager
  This package also provides uvx, the shim for running a tool from a package
  without installing it, equivalent to "uv tool run".
  .
- It repackages the upstream release binaries, which are built against musl and
- statically linked, verified at build time against the checksum upstream
- publishes beside them. Unlike a bare binary drop it also ships bash, zsh and
- fish completions for both commands and manual pages generated from the
- binaries - the uv page documents all 22 subcommands, not just the
- dispatcher's own options.
+ It is built from upstream's source at a pinned commit with a pinned Rust
+ toolchain, rather than repackaging the published binaries, so that the
+ vulnerability scan has something to read: a prebuilt Rust binary carries no
+ record of its dependencies, and the build here writes that list into both
+ binaries with cargo-auditable. It also ships bash, zsh and fish completions
+ for both commands and manual pages generated from the binaries it just built
+ - the uv page documents all 22 subcommands, not just the dispatcher's own
+ options.
