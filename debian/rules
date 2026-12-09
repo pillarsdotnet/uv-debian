@@ -42,6 +42,28 @@ RUST_MM := $(shell grep -oE '\brustc-1\.[0-9]+' debian/control | head -1 | sed '
 RUST_BIN = /usr/lib/rust-$(RUST_MM)/bin
 CARGO = $(RUST_BIN)/cargo
 
+# THE JOB COUNT COMES FROM THE MEMORY LIMIT, not from the core count. See
+# debian/cargo-jobs.sh for the reasoning and the measurements; in short, a CI
+# job container here gets --memory=4g and sees all 16 of the builder's cores,
+# so cargo's default of one rustc per CPU is killed by the kernel. Capping
+# belongs in the package, because the package is what knows its compiler is
+# memory-hungry, and because a build that succeeds only on a machine of the
+# right shape is not reproducible.
+#
+# The script reads DEB_BUILD_OPTIONS=parallel=N itself and returns the smaller
+# of that and what the memory limit allows, because policy makes parallel=N a
+# ceiling rather than a target. Letting it win outright, as the first version
+# did, made the cap a no-op: dpkg-buildpackage sets parallel=N itself from
+# nproc, so the "override" handed back the very number being replaced.
+#
+# 2 GiB PER JOB, not the script's default of 1, and the figure is empirical.
+# This workspace's release profile compiles with "-C codegen-units=1 -C
+# opt-level=3" under fat LTO, which holds a whole crate in memory at once, and
+# its largest crates - uv-pip-commands, uv-tool-commands, uv-project-commands
+# and the two operations crates - are the ones the kernel killed. Invoked
+# through "sh" so the exec bit is not load-bearing.
+CARGO_JOBS := $(shell sh debian/cargo-jobs.sh 2)
+
 %:
 	dh $@
 
@@ -98,8 +120,9 @@ override_dh_auto_build:
 	# Only the two bins this package installs, so the workspace's other
 	# members are not compiled for nothing. This is the largest crate graph
 	# here and the build is long enough already.
+	@echo "cargo job count: $(CARGO_JOBS)"
 	PATH="$(RUST_BIN):$$PATH" cargo auditable build --release --locked --offline \
-	    --bin uv --bin uvx
+	    -j $(CARGO_JOBS) --bin uv --bin uvx
 	# A build that produced no audit section would scan as nothing and pass,
 	# which is the failure this package exists to stop. Checked for BOTH
 	# binaries: uvx is small and easy to overlook, and a shim the scan cannot
