@@ -4,5 +4,5 @@
 # there is no published sum for the source itself. A commit id is upstream's
 # own name for the tree. Raise it with the version in debian/changelog.
 #
-# 0.13.13
-f213d1e48907decaf429002021f5f8a0c282c074
+# 0.13.17
+d5cdcc6f2ac75ce6eeb897bfa179389fd42a7dbe
