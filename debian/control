@@ -32,7 +32,7 @@ Build-Depends:
 Standards-Version: 4.7.4
 Homepage: https://github.com/astral-sh/uv
 Rules-Requires-Root: no
-Vcs-Git: ssh://forgejo@forgejo.bobbalisa.org:65432/pillarsdotnet/uv-debian.git
+Vcs-Git: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian.git
 Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian
 
 Package: uv
