@@ -32,8 +32,8 @@ Build-Depends:
 Standards-Version: 4.7.4
 Homepage: https://github.com/astral-sh/uv
 Rules-Requires-Root: no
-Vcs-Git: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian.git
-Vcs-Browser: https://forgejo.bobbalisa.org/pillarsdotnet/uv-debian
+Vcs-Git: https://github.com/pillarsdotnet/uv-debian.git
+Vcs-Browser: https://github.com/pillarsdotnet/uv-debian
 
 Package: uv
 Architecture: amd64
