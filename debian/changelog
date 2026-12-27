@@ -1,3 +1,18 @@
+uv (0.13.17-3) unstable; urgency=medium
+
+  * Add the default-crypto feature to the patched reqsign dependency.
+    reqsign 0.21 factored crypto out into a pluggable provider behind that
+    feature, uv declares the crate with default-features = false, and
+    without it default_context() binds no provider -- so 0.13.17-2
+    compiled, scanned clean, and then failed every S3, GCS and Azure index
+    request with "no CryptoProvider is available". The dependency graph
+    was right and the scan was honest; only the cfg was missing, which is
+    why nothing short of exercising a signer could catch it.
+  * Verified against a private S3 bucket that answers 403 to an unsigned
+    request, so a successful fetch proves the signature was accepted.
+
+ -- Robert August Vincent II <pillarsdotnet@gmail.com>  Sun, 27 Dec 2026 14:16:57 -0500
+
 uv (0.13.17-2) unstable; urgency=medium
 
   * Patch the build to take reqsign 0.21 rather than 0.20, which replaces

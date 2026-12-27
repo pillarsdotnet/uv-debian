@@ -10,13 +10,42 @@ Description: take reqsign 0.21, whose tree carries rsa 0.10 rather than 0.9.10
  The bump alone does not compile. reqsign 4.x takes a Context as the first
  argument of each default_signer, three call sites in uv-auth, and
  reqsign::default_context() is provided by the default-context feature uv
- already enables. Those three calls and the manifest line are the whole
- change; the Cargo.lock hunk is what cargo wrote for them.
+ already enables.
+ .
+ THE FEATURE LINE IS NOT OPTIONAL, and leaving it out is why -2 shipped
+ broken. reqsign 0.21 factored crypto out into a pluggable provider and
+ put it behind its own feature:
+ .
+   0.20.0  default = ['default-context']
+   0.21.0  default = ['default-context', 'default-crypto']
+           default-crypto = ['dep:reqsign-crypto-rustcrypto']
+ .
+ and default_context() binds a provider only under that gate:
+ .
+   #[cfg(feature = "default-crypto")]
+   let ctx = if reqsign_core::crypto::get_default().is_none() {
+       ctx.with_crypto(RustCryptoProvider::new())
+   } else { ctx };
+ .
+ uv declares reqsign with default-features = false, so bumping the
+ version alone leaves default-crypto off, default_context() returns a
+ context with no crypto bound, and every signer fails at first use with
+ "no CryptoProvider is available". It still compiles and still scans
+ clean, because the dependency graph is correct -- only the cfg is
+ missing. A scanner cannot see this; exercising a signer is what finds
+ it. Hence four edits, not three: the three calls, the version, and the
+ feature.
  .
  Measured 2026-12-27 against 0.13.17 at the commit this packaging pins,
  with the rustc-1.98 debian/control names rather than the 1.100.0 of
  upstream's rust-toolchain.toml: cargo check --workspace exits 0, and the
  lock carries rsa 0.10.0 and reqsign-core 4.0.0.
+ .
+ Signing itself is verified against a private S3 bucket, which answers 403
+ to an unsigned request, so a successful fetch is proof the signature was
+ accepted. Without the feature the fetch never leaves the process; with
+ it the index resolves and the package installs. See docs/TODO.md in the
+ private estate repository for the rig and the readings.
  .
  WHEN TO DROP THIS. The moment upstream takes the same change, or moves
  off reqsign-core 3.x by any other route. Check Cargo.lock in the new
@@ -995,10 +1024,10 @@ index c214d06..fc146d1 100644
   "reqwest",
   "rustls-pki-types",
 diff --git a/Cargo.toml b/Cargo.toml
-index 1984efd..c9e63e4 100644
+index 1984efd..49f3db5 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
-@@ -256,7 +256,7 @@ regex-automata = { version = "0.4.8", default-features = false, features = [
+@@ -256,11 +256,12 @@ regex-automata = { version = "0.4.8", default-features = false, features = [
    "std",
    "syntax",
  ] }
@@ -1007,6 +1036,11 @@ index 1984efd..c9e63e4 100644
    "aws",
    "azure",
    "google",
+   "default-context",
++  "default-crypto",
+ ], default-features = false }
+ reqwest = { version = "0.13.1", default-features = false, features = [
+   "json",
 diff --git a/crates/uv-auth/src/providers.rs b/crates/uv-auth/src/providers.rs
 index 4582e22..8115138 100644
 --- a/crates/uv-auth/src/providers.rs
