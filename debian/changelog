@@ -1,3 +1,19 @@
+uv (0.13.17-2) unstable; urgency=medium
+
+  * Patch the build to take reqsign 0.21 rather than 0.20, which replaces
+    rsa 0.9.10 with 0.10.0 and so clears GHSA-c38w-74pg-36hr, the Marvin
+    timing side channel, from what this package ships. uv reaches rsa only
+    through reqsign's S3, Google Cloud Storage and Azure signing; the port
+    is the manifest line and three call sites that now take a context.
+  * Drop the .trivyignore waiver that finding had, so the vulnerability
+    gate covers the whole tree again with nothing excluded.
+  * Vendor from a patched copy of the upstream tree in
+    debian/orig-source.sh, keeping the orig tarball pristine, so the
+    crates in the vendor component match the Cargo.lock the build sees
+    after dpkg-source applies the series.
+
+ -- Robert August Vincent II <pillarsdotnet@gmail.com>  Sun, 27 Dec 2026 10:02:09 -0500
+
 uv (0.13.17-1) unstable; urgency=medium
 
   * New upstream release 0.13.17.

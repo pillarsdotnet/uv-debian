@@ -5,6 +5,10 @@
 #   uv_<v>.orig.tar.gz         upstream's source, at the pinned commit
 #   uv_<v>.orig-vendor.tar.gz  every crate, from "cargo vendor --locked"
 #
+# The orig tarball is upstream's tree untouched; the vendor component is
+# vendored from a PATCHED copy of it, because debian/patches moves Cargo.lock
+# and the crates have to match the lock the build will see. See below.
+#
 # BUILT FROM SOURCE, NOT REPACKAGED, and the reason is the scan rather than
 # anything wrong with upstream's binary. A prebuilt Rust binary carries no
 # record of what went into it: unlike Go, Rust embeds no module list, so
@@ -125,10 +129,38 @@ test -f "$work/clone/Cargo.lock" || {
 rm -rf "$work/clone/.git"
 mv "$work/clone" "$work/uv-${version}"
 
+# VENDOR FROM A PATCHED COPY, PACK THE PRISTINE TREE. debian/patches moves
+# Cargo.toml and Cargo.lock, and the vendor component has to hold the crates
+# the PATCHED lock names: at build time dpkg-source applies the series before
+# anything compiles, and "cargo build --locked --offline" would then find a
+# lock the vendor directory does not satisfy. Vendoring from the unpatched
+# tree is the failure this avoids, and it would appear only at build time, as
+# a missing crate, a long way from its cause.
+#
+# The orig tarball stays pristine upstream, so the quilt patch still applies
+# on unpack exactly once. Hence the copy: patch it, vendor from it, throw it
+# away, and pack the tree that was never touched.
+if [ -s "$here/patches/series" ]; then
+    echo "applying debian/patches to the tree vendored from" >&2
+    cp -a "$work/uv-${version}" "$work/patched"
+    while read -r patch; do
+        case "$patch" in ''|\#*) continue ;; esac
+        echo "  $patch" >&2
+        # -p1 and --no-backup-if-mismatch: a .orig left behind would be
+        # vendored into nothing, but dh_clean deletes files named *.orig and
+        # the vendored crates rely on theirs, so leave none here either.
+        patch -d "$work/patched" -p1 --no-backup-if-mismatch \
+            < "$here/patches/$patch" >/dev/null
+    done < "$here/patches/series"
+    vendor_from="$work/patched"
+else
+    vendor_from="$work/uv-${version}"
+fi
+
 echo "vendoring crates" >&2
 # --locked, so this cannot quietly resolve to a crate Cargo.lock does not
 # name. CARGO_HOME inside $work keeps the registry cache out of $HOME.
-( cd "$work/uv-${version}" \
+( cd "$vendor_from" \
   && CARGO_HOME="$work/cargohome" PATH="$RUST_BIN:$PATH" \
      cargo vendor --locked "$work/vendor" >/dev/null )
 echo "vendored $(find "$work/vendor" -maxdepth 1 -mindepth 1 -type d | wc -l) crates" >&2
